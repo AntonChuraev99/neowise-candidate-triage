@@ -8,7 +8,12 @@
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
     button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    pre { margin: .5rem 0; padding: .75rem; border: 1px solid #ccc; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    h2 { margin: 1rem 0 0; font-size: 1rem; }
+    #status[data-kind] { padding-left: .75rem; border-left: 4px solid #767676; }
+    #status[data-kind="ready"] { border-left-color: #2e7d32; }
+    #status[data-kind="problem"] { border-left: 4px dashed #b3261e; font-weight: 600; }
+    .note { color: #555; }
   </style>
 </head>
 <body>
@@ -18,18 +23,89 @@
     <textarea id="message" rows="4"></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <p id="status" aria-live="polite"></p>
+  <section id="ready" hidden>
+    <p>Тема: <strong id="topic"></strong></p>
+    <h2>Черновик ответа</h2>
+    <pre id="draft"></pre>
+    <p class="note">Это черновик AI. Вы сами решаете, отправлять ли его клиенту.</p>
+  </section>
   <script type="module">
+    const TOPICS = new Map([["delivery", "Доставка"], ["pricing", "Цена"], ["other", "Другое"]]);
+    const WAIT_LIMIT_MS = 5000;
+    const MANUAL = "Прочитайте заявку и ответьте клиенту вручную.";
+    const EMPTY = { message: "" };
+    const PENDING = { kind: "pending", message: "Разбираем заявку…" };
+    const MANUAL_REVIEW = { kind: "problem", message: `Автоматический разбор не удался. ${MANUAL}` };
+    const UNAVAILABLE = { kind: "problem", message: `Автоматический разбор не удался: сервис недоступен. ${MANUAL}` };
+    const INVALID_INPUT = { kind: "problem", message: "Введите текст заявки." };
+
     const form = document.querySelector("form");
-    const result = document.querySelector("#result");
+    const message = document.querySelector("#message");
+    const status = document.querySelector("#status");
+    const ready = document.querySelector("#ready");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+    let current = null;
+
+    // Все поля пишутся при каждом показе, чтобы от прошлой заявки ничего не осталось.
+    function show(view) {
+      if (view.kind) status.dataset.kind = view.kind;
+      else delete status.dataset.kind;
+      status.textContent = view.message;
+      topic.textContent = view.topic ?? "";
+      draft.textContent = view.draft ?? "";
+      ready.hidden = view.kind !== "ready";
+    }
+
+    function toView(httpStatus, body) {
+      if (httpStatus === 400) return INVALID_INPUT;
+      if (httpStatus !== 200) return UNAVAILABLE;
+      if (body?.status === "manual_review") return MANUAL_REVIEW;
+      const isReady = body?.status === "ready" && TOPICS.has(body.topic)
+        && typeof body.draft === "string" && body.draft.trim() !== "";
+      if (!isReady) return UNAVAILABLE;
+      return {
+        kind: "ready",
+        message: "Заявка разобрана. Проверьте тему и черновик.",
+        topic: TOPICS.get(body.topic),
+        draft: body.draft,
+      };
+    }
+
+    // Черновик по старому тексту не должен стоять рядом с новым.
+    message.addEventListener("input", () => {
+      current?.abort();
+      current = null;
+      show(EMPTY);
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      current?.abort();
+      const controller = new AbortController();
+      current = controller;
+      // Отмена не гарантирует, что ответ не придёт: прошлый запрос не должен менять экран.
+      const isStale = () => controller !== current;
+      const timer = setTimeout(() => controller.abort(), WAIT_LIMIT_MS);
+      show(PENDING);
+
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: message.value }),
+          signal: controller.signal,
+        });
+        const body = await reply.json();
+        if (isStale()) return;
+        show(toView(reply.status, body));
+      } catch {
+        if (isStale()) return;
+        show(UNAVAILABLE);
+      } finally {
+        clearTimeout(timer);
+      }
     });
   </script>
 </body>
