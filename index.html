@@ -32,7 +32,9 @@
   </section>
   <script type="module">
     const TOPICS = new Map([["delivery", "Доставка"], ["pricing", "Цена"], ["other", "Другое"]]);
+    const WAIT_LIMIT_MS = 5000;
     const MANUAL = "Прочитайте заявку и ответьте клиенту вручную.";
+    const EMPTY = { message: "" };
     const PENDING = { kind: "pending", message: "Разбираем заявку…" };
     const MANUAL_REVIEW = { kind: "problem", message: `Автоматический разбор не удался. ${MANUAL}` };
     const UNAVAILABLE = { kind: "problem", message: `Автоматический разбор не удался: сервис недоступен. ${MANUAL}` };
@@ -48,7 +50,8 @@
 
     // Все поля пишутся при каждом показе, чтобы от прошлой заявки ничего не осталось.
     function show(view) {
-      status.dataset.kind = view.kind;
+      if (view.kind) status.dataset.kind = view.kind;
+      else delete status.dataset.kind;
       status.textContent = view.message;
       topic.textContent = view.topic ?? "";
       draft.textContent = view.draft ?? "";
@@ -70,6 +73,13 @@
       };
     }
 
+    // Черновик по старому тексту не должен стоять рядом с новым.
+    message.addEventListener("input", () => {
+      current?.abort();
+      current = null;
+      show(EMPTY);
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       current?.abort();
@@ -77,6 +87,7 @@
       current = controller;
       // Отмена не гарантирует, что ответ не придёт: прошлый запрос не должен менять экран.
       const isStale = () => controller !== current;
+      const timer = setTimeout(() => controller.abort(), WAIT_LIMIT_MS);
       show(PENDING);
 
       try {
@@ -86,13 +97,14 @@
           body: JSON.stringify({ text: message.value }),
           signal: controller.signal,
         });
-        if (isStale()) return;
         const body = await reply.json();
         if (isStale()) return;
         show(toView(reply.status, body));
       } catch {
         if (isStale()) return;
         show(UNAVAILABLE);
+      } finally {
+        clearTimeout(timer);
       }
     });
   </script>

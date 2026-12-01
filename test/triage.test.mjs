@@ -33,7 +33,12 @@ test("провайдер игнорирует сигнал: ожидание о�
   const elapsed = performance.now() - startedAt;
 
   assert.deepEqual(result, MANUAL_REVIEW);
-  assert.ok(elapsed >= 290 && elapsed < 1_000, `заняло ${elapsed} мс`);
+  assert.ok(elapsed >= 290 && elapsed < 550, `заняло ${elapsed} мс`);
+});
+
+test("ответ через 150 мс укладывается в лимит", async () => {
+  const result = await triage("Заявка", { classifyFn: () => delay(150, VALID_REPLY) });
+  assert.deepEqual(result, { status: "ready", topic: "other", draft: "Черновик" });
 });
 
 test("по таймауту сигнал провайдера отменяется", async () => {
