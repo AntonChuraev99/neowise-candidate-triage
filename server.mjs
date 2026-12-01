@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { hasText } from "./text.mjs";
 import { triage } from "./triage.mjs";
 
 const html = await readFile(new URL("./index.html", import.meta.url));
@@ -12,18 +13,20 @@ function json(response, status, body) {
 async function readBody(request) {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 // Возвращает текст заявки или null, если тело не подходит под контракт.
 function parseText(body) {
   let text;
   try {
-    text = JSON.parse(body)?.text;
+    // Без fatal битые байты молча станут U+FFFD и уйдут в модель.
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    text = JSON.parse(decoder.decode(body))?.text;
   } catch {
     return null;
   }
-  return typeof text === "string" && text.trim() !== "" ? text : null;
+  return hasText(text) ? text : null;
 }
 
 async function handleTriage(request, response) {

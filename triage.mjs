@@ -1,4 +1,5 @@
 import { classify } from "./mock-ai.mjs";
+import { hasText } from "./text.mjs";
 
 const TOPICS = ["delivery", "pricing", "other"];
 
@@ -11,7 +12,7 @@ function parseReply(raw) {
   }
   const { topic, draft } = reply;
   if (!TOPICS.includes(topic)) throw new Error("Unknown topic");
-  if (typeof draft !== "string" || draft.trim() === "") throw new Error("Empty draft");
+  if (!hasText(draft)) throw new Error("Empty draft");
   return { status: "ready", topic, draft };
 }
 

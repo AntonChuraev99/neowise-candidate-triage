@@ -33,6 +33,15 @@ const isAlive = () => child.exitCode === null && child.signalCode === null;
 const post = (body) => fetch(`${baseUrl}/api/triage`, { method: "POST", body });
 const postText = (text) => post(JSON.stringify({ text }));
 
+async function openPost(contentLength) {
+  const socket = connect(Number(new URL(baseUrl).port), "127.0.0.1").setNoDelay();
+  await once(socket, "connect");
+  socket.write(
+    `POST /api/triage HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: ${contentLength}\r\n\r\n`,
+  );
+  return socket;
+}
+
 for (const [name, body] of [
   ["битый JSON", '{"text":'],
   ["пустое тело", ""],
@@ -46,6 +55,15 @@ for (const [name, body] of [
   ["text — массив", '{"text":["Заявка"]}'],
   ["пустая строка", '{"text":""}'],
   ["одни пробелы", '{"text":" \\n\\t "}'],
+  ["невалидный UTF-8", Buffer.concat([Buffer.from('{"text":"Заявка '), Buffer.from([0xff]), Buffer.from('"}')])],
+  ["BOM перед JSON", '\uFEFF{"text":"Заявка"}'],
+  ["только U+200B", '{"text":"\\u200B"}'],
+  ["только U+2060", '{"text":"\\u2060"}'],
+  ["только U+FEFF", '{"text":"\\uFEFF"}'],
+  ["только U+00AD", '{"text":"\\u00AD"}'],
+  ["только U+3164", '{"text":"\\u3164"}'],
+  ["только U+0000", '{"text":"\\u0000"}'],
+  ["невидимые с пробелами", '{"text":" \\u200B\\u2060\\t\\uFEFF\\u00AD \\u3164\\u0000\\n"}'],
 ]) {
   test(`400 invalid_input: ${name}`, async () => {
     const response = await post(body);
@@ -53,6 +71,28 @@ for (const [name, body] of [
     assert.equal(await response.text(), '{"status":"invalid_input"}');
   });
 }
+
+for (const text of ["?", "👨‍👩‍👧", "❤️", "مرحبا", "\u200BЗа\u00ADяв\u2060ка\u0000"]) {
+  test(`200 ready: ${JSON.stringify(text)}`, async () => {
+    const response = await postText(text);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, "ready");
+  });
+}
+
+test("200 ready: кириллица разрезана посреди символа между двумя записями", async () => {
+  const body = Buffer.from('{"text":"доставка"}');
+  const middle = body.indexOf("д") + 1;
+  const socket = await openPost(body.length);
+  socket.write(body.subarray(0, middle));
+  await delay(50);
+  socket.write(body.subarray(middle));
+
+  let reply = "";
+  for await (const chunk of socket.setEncoding("utf8")) reply += chunk;
+  assert.match(reply, /^HTTP\/1\.1 200 /);
+  assert.match(reply, /"topic":"delivery"/);
+});
 
 test("200 ready", async () => {
   const response = await postText("Когда будет доставка?");
@@ -101,18 +141,14 @@ test("неизвестный путь и метод → 404", async () => {
 });
 
 const timeoutBody = JSON.stringify({ text: "Заявка [timeout]" });
-const timeoutLength = Buffer.byteLength(timeoutBody);
 
 for (const [name, body] of [
   ["в середине тела", timeoutBody.slice(0, 10)],
   ["во время ожидания модели", timeoutBody],
 ]) {
   test(`клиент оборвал соединение ${name}: сервер жив`, async () => {
-    const socket = connect(Number(new URL(baseUrl).port), "127.0.0.1");
-    await once(socket, "connect");
-    socket.write(
-      `POST /api/triage HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${timeoutLength}\r\n\r\n${body}`,
-    );
+    const socket = await openPost(Buffer.byteLength(timeoutBody));
+    socket.write(body);
     await delay(50);
     socket.destroy();
 

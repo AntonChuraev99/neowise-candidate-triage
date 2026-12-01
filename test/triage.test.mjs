@@ -91,6 +91,7 @@ for (const [name, value] of [
   ["topic из прототипа", { topic: "constructor", draft: "Черновик" }],
   ["нет draft", { topic: "other" }],
   ["draft — число", { topic: "other", draft: 1 }],
+  ["draft из невидимых символов", { topic: "other", draft: " \u200B\u2060\u00AD\u0000\n" }],
 ]) {
   test(`JSON модели: ${name} → manual_review`, async () => {
     assert.deepEqual(await triage("Заявка", replyWith(value)), MANUAL_REVIEW);
@@ -113,5 +114,14 @@ test("модель не может подменить status и добавить
     status: "ready",
     topic: "pricing",
     draft: "  Черновик\n",
+  });
+});
+
+test("черновик с эмодзи и невидимыми символами внутри отдаётся без изменений", async () => {
+  const draft = "\u200BСпасибо 👨‍👩‍👧 ❤️\u00AD ";
+  assert.deepEqual(await triage("Заявка", replyWith({ topic: "other", draft })), {
+    status: "ready",
+    topic: "other",
+    draft,
   });
 });
